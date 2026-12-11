@@ -143,42 +143,119 @@ application/controllers/api/*
 
 ## Swagger / OpenAPI
 
-Every `router:list` run (with or without options) also writes `swagger-api.json` (OpenAPI 3.0.3)
-next to the Postman files in `application/storage`.
+Every `router:list` run (with or without options) also writes `swagger-api.json` (OpenAPI 3.0.3).
+By default it goes to `application/storage`, next to the Postman files. Like the table and the Postman
+export, it covers routes that target `application/controllers/api/*`.
 
 ```bash
-php ci3 router:list                        # table + swagger-api.json
-php ci3 router:list --swagger --out=docs   # + docs/swagger.php (Swagger UI)
-php ci3 router:list --postman              # + Postman files
+php ci3 router:list                 # table + swagger-api.json
+php ci3 router:list --swagger       # + swagger.php (Swagger UI page, written to the views folder)
+php ci3 router:list --out=docs      # write swagger-api.json to <project root>/docs/ instead
+php ci3 router:list --postman       # + Postman files
+php ci3 router:list --title="My API" --api-version=1.2.0 --auth=bearer --server=https://api.example.com
 ```
-
-`swagger.php` is a small static page that loads `swagger-api.json` from its own directory,
-so re-running `router:list` refreshes the docs without regenerating the page. It has to be
-served over HTTP (browsers block `fetch()` from `file://`) and loads Swagger UI from a CDN.
 
 | Option | Description |
 | --- | --- |
-| `--swagger` | Also write `swagger.php` |
-| `--out=dir` | Output directory, relative to the project root or absolute. Default `application/storage` |
+| `--swagger` | Also write the Swagger UI page, `swagger.php`, to the views folder. It is rewritten on every run that uses this option |
+| `--out=dir` | Where to write `swagger-api.json`: relative to the project root, or absolute. Default `application/storage`. It does not move `swagger.php` or the Postman files |
 | `--server=URL` | Put this URL in the spec's `servers` |
-| `--title="My API"` | `info.title` |
+| `--title="My API"` | `info.title` and the page title |
 | `--api-version=1.2.0` | `info.version` (default `1.0.0`) |
 | `--auth=bearer\|basic\|apikey` | Declare a global security scheme |
 
+### Swagger UI page
+
+`--swagger` writes `swagger.php` to the folder CodeIgniter loads views from (`VIEWPATH`, normally
+`application/views/`), whatever the application folder is called and wherever Composer's `vendor` folder
+lives. Because the file is rewritten each time, keep local changes in a copy under another name.
+
+The page:
+
+* loads Swagger UI from the jsDelivr CDN, pinned to the version in `SwaggerUiExporter::UI_VERSION`
+  (the browser needs internet access)
+* calls `base_url()`, so the `url` helper must be loaded (it is autoloaded in most apps)
+* is a plain CodeIgniter view; `$swaggerFile` is an optional variable holding the spec URL and
+  defaults to `base_url('swagger-api.json')`
+* shows `Could not load <url>: HTTP 404` when the spec cannot be fetched
+
+It fetches the spec over HTTP, so `swagger-api.json` must be reachable by URL. `application/storage` is not
+public, so pick one of these.
+
+**A. Serve it with a route.** The file stays in `application/storage` and can sit behind your auth.
+
+```php
+// application/config/routes.php
+$route['swagger']['GET']          = 'api/Docs/ui';
+$route['swagger-api.json']['GET'] = 'api/Docs/spec';
+```
+
+```php
+// application/controllers/api/Docs.php
+class Docs extends CI_Controller
+{
+    /** @hidden */
+    public function ui()
+    {
+        $this->load->view('swagger');
+    }
+
+    /** @hidden */
+    public function spec()
+    {
+        $file = APPPATH . 'storage' . DIRECTORY_SEPARATOR . 'swagger-api.json';
+
+        if (!is_file($file)) {
+            return $this->output->set_status_header(404)->set_content_type('application/json', 'utf-8')
+                ->set_output(json_encode(['message' => 'Run: php ci3 router:list']));
+        }
+
+        return $this->output->set_content_type('application/json', 'utf-8')
+            ->set_header('Cache-Control: no-store')->set_output(file_get_contents($file));
+    }
+}
+```
+
+`@hidden` keeps these two endpoints out of the generated spec.
+
+**B. Write it to a public folder.** Run `php ci3 router:list --out=docs`, then point the view at the file.
+Anyone who can open the page can also download the file.
+
+```php
+$this->load->view('swagger', ['swaggerFile' => base_url('docs/swagger-api.json')]);
+```
+
+Notes:
+
+* If your web server serves some folders straight from disk (the bundled `Caddyfile` and `nginx.conf` do this for
+  `/docs/*`, `/assets/*` and `/upload/*`), a route under those paths never reaches PHP. Use another path for
+  option A.
+* The spec and the page list every route, parameter and validation rule. Protect them like any internal tool,
+  or leave the routes out in production.
+* `swagger.php` starts with CodeIgniter's `BASEPATH` guard, so opening the file directly only prints
+  `No direct script access allowed`.
+
 ### Server URL
 
-The CLI cannot know the port you published or the sub folder you deploy to, so the spec
-only gets a `servers` entry when you state one, in this order:
+In the CLI the app cannot know the port you published or the sub folder you deploy to, so the spec only
+gets a `servers` entry when you state one, in this order:
 
 1. `--server=https://api.example.com`
 2. `APP_URL` or `BASE_URL` environment variable (e.g. `environment:` in compose.yml)
 3. `base_url` from `config.php`, unless it is the bare `http://localhost` placeholder
 
-Otherwise `servers` is left out and `swagger.php` works it out from the address you opened
-it at (`http://localhost:8074/swagger` calls `http://localhost:8074`, and
-`https://host/myapp/swagger` calls `https://host/myapp`), so the same files work in
-a container, behind a proxy or in a sub folder. Add `?server=https://host/app` to the page URL
-to override it for one session.
+Otherwise `servers` is left out of the JSON and the page decides in the browser. It uses `base_url()` of the
+request that renders it, which already reflects the host, the published port and a sub folder as long as your
+`base_url` is built from the request (the `HTTP_HOST` + script directory logic in `config.php`):
+
+| Page opened at | API calls go to |
+| --- | --- |
+| `http://localhost:8074/swagger` | `http://localhost:8074` |
+| `https://host/myapp/swagger` | `https://host/myapp` |
+
+A `servers` entry already in the JSON is kept. Add `?server=https://host/app` to the page URL to override it
+for one session. Behind a reverse proxy that changes the host or scheme, set `--server` / `APP_URL`, or use
+`?server=`.
 
 ### What is detected automatically
 
@@ -233,11 +310,13 @@ public function create() { ... }
 
 Annotations override anything inferred from the code.
 
-Generated files are stored in:
+Generated files:
 
-```bash
-application/storage/
-```
+| File | Location |
+| --- | --- |
+| `swagger-api.json` | `application/storage/`, or the folder given with `--out` |
+| `postman_collection.json`, `postman_environment.json` | `application/storage/` |
+| `swagger.php` (with `--swagger`) | the views folder (`VIEWPATH`, normally `application/views/`) |
 
 ---
 
@@ -262,6 +341,7 @@ Adds resource helper methods such as:
 * insert
 * update
 * delete
+* insertIfNotExists and storeOrUpdate (see below)
 * pagination helpers
 * filtering helpers
 

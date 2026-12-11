@@ -6,127 +6,127 @@ use Virdiggg\SeederCi3\Utils\Str;
 
 class ControllerTemplate
 {
-  private $str;
-  public function __construct()
-  {
-    $this->str = new Str();
-  }
-
-  /**
-   * Parse input as printable string for controller file.
-   *
-   * @param string $name
-   * @param array  $param
-   * @param array  $constructors List of additional function to be called in constructor.
-   *
-   * @return string
-   */
-  public function template($name, $param = [], $constructors = [])
-  {
-    $withResources = FALSE;
-    if (count($param) > 0) {
-      if (isset($param['r']) && $param['r']) {
-        $withResources = TRUE;
-      }
+    private $str;
+    public function __construct()
+    {
+        $this->str = new Str();
     }
 
-    $resourceMethods = '';
-
-    if ($withResources) {
-        $resourceMethods = <<<'PHP'
-
-        /**
-         * Page for creating a new data.
-         *
-         * @return view
-         */
-        public function create()
-        {
-            //
+    /**
+     * Parse input as printable string for controller file.
+     *
+     * @param string $name
+     * @param array  $param
+     * @param array  $constructors List of additional function to be called in constructor.
+     *
+     * @return string
+     */
+    public function template($name, $param = [], $constructors = [])
+    {
+        $withResources = FALSE;
+        if (count($param) > 0) {
+            if (isset($param['r']) && $param['r']) {
+                $withResources = TRUE;
+            }
         }
 
-        /**
-         * Function to insert data into database.
-         *
-         * @return response
-         */
-        public function store()
-        {
-            //
+        $resourceMethods = '';
+
+        if ($withResources) {
+            $resourceMethods = <<<'PHP'
+
+            /**
+             * Page for creating a new data.
+             *
+             * @return view
+             */
+            public function create()
+            {
+                //
+            }
+
+            /**
+             * Function to insert data into database.
+             *
+             * @return response
+             */
+            public function store()
+            {
+                //
+            }
+
+            /**
+             * Page for showing detail.
+             *
+             * @param string $id
+             * @return view
+             */
+            public function show($id)
+            {
+                //
+            }
+
+            /**
+             * Page for editing data.
+             *
+             * @param string $id
+             * @return view
+             */
+            public function edit($id)
+            {
+                //
+            }
+
+            /**
+             * Function to update data.
+             *
+             * @param string $id
+             * @return response
+             */
+            public function update($id)
+            {
+                //
+            }
+
+            /**
+             * Function to delete data.
+             *
+             * @param string $id
+             * @return response
+             */
+            public function destroy($id)
+            {
+                //
+            }
+        PHP;
         }
 
-        /**
-         * Page for showing detail.
-         *
-         * @param string $id
-         * @return view
-         */
-        public function show($id)
-        {
-            //
+        $constructorsCode = '';
+
+        foreach ($constructors as $constructor) {
+            $constructorsCode .= '        ' . $constructor . PHP_EOL;
         }
 
-        /**
-         * Page for editing data.
-         *
-         * @param string $id
-         * @return view
-         */
-        public function edit($id)
-        {
-            //
-        }
+        $print = str_replace(
+            [
+                '@@CLASS_NAME@@',
+                '@@TITLE@@',
+                '@@CONSTRUCTORS@@',
+                '@@RESOURCE_METHODS@@',
+            ],
+            [
+                $name,
+                $this->str->parseTitle($name),
+                $constructorsCode,
+                $resourceMethods,
+            ],
+            self::TEMPLATE
+        );
 
-        /**
-         * Function to update data.
-         *
-         * @param string $id
-         * @return response
-         */
-        public function update($id)
-        {
-            //
-        }
-
-        /**
-         * Function to delete data.
-         *
-         * @param string $id
-         * @return response
-         */
-        public function destroy($id)
-        {
-            //
-        }
-    PHP;
+        return $print;
     }
 
-    $constructorsCode = '';
-
-    foreach ($constructors as $constructor) {
-      $constructorsCode .= '        ' . $constructor . PHP_EOL;
-    }
-
-    $print = str_replace(
-      [
-        '@@CLASS_NAME@@',
-        '@@TITLE@@',
-        '@@CONSTRUCTORS@@',
-        '@@RESOURCE_METHODS@@',
-      ],
-      [
-        $name,
-        $this->str->parseTitle($name),
-        $constructorsCode,
-        $resourceMethods,
-      ],
-      self::TEMPLATE
-    );
-
-    return $print;
-  }
-
-  const TEMPLATE = <<<'PHP'
+    const TEMPLATE = <<<'PHP'
 <?php defined('BASEPATH') OR exit('No direct script access allowed');
 
 use Virdiggg\SeederCi3\MY_Controller;

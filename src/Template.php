@@ -89,6 +89,11 @@ class Template
         $this->pushes   = [];
         $this->stack    = [];
 
+        // Views use the tpl_*() functions.
+        if (!function_exists('tpl')) {
+            $this->CI->load->helper('template');
+        }
+
         // Render the child first: it may call extend() and define sections.
         $html = $this->CI->load->view($view, $data, true);
 

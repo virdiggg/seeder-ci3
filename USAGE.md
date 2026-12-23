@@ -57,6 +57,11 @@ Move executed migration files into the `migrated` directory.
 php ci3 tidy
 ```
 
+The latest executed version is read from the migrations table, so this needs a database connection.
+Files that have not been executed yet, or were rolled back, stay where they are.
+
+The moved files can no longer be used by `php ci3 rollback`.
+
 Useful for:
 
 * Cleaning migration directories
@@ -143,119 +148,50 @@ application/controllers/api/*
 
 ## Swagger / OpenAPI
 
-Every `router:list` run (with or without options) also writes `swagger-api.json` (OpenAPI 3.0.3).
-By default it goes to `application/storage`, next to the Postman files. Like the table and the Postman
-export, it covers routes that target `application/controllers/api/*`.
+Every `router:list` run (with or without options) also writes `swagger-api.json` (OpenAPI 3.0.3)
+next to the Postman files in `application/storage`.
 
 ```bash
-php ci3 router:list                 # table + swagger-api.json
-php ci3 router:list --swagger       # + swagger.php (Swagger UI page, written to the views folder)
-php ci3 router:list --out=docs      # write swagger-api.json to <project root>/docs/ instead
-php ci3 router:list --postman       # + Postman files
-php ci3 router:list --title="My API" --api-version=1.2.0 --auth=bearer --server=https://api.example.com
+php ci3 router:list                        # table + swagger-api.json
+php ci3 router:list --swagger              # + application/views/swagger.php (Swagger UI)
+php ci3 router:list --out=docs             # writes docs/swagger-api.json instead
+php ci3 router:list --postman              # + Postman files
 ```
 
-| Option | Description |
-| --- | --- |
-| `--swagger` | Also write the Swagger UI page, `swagger.php`, to the views folder. It is rewritten on every run that uses this option |
-| `--out=dir` | Where to write `swagger-api.json`: relative to the project root, or absolute. Default `application/storage`. It does not move `swagger.php` or the Postman files |
-| `--server=URL` | Put this URL in the spec's `servers` |
-| `--title="My API"` | `info.title` and the page title |
-| `--api-version=1.2.0` | `info.version` (default `1.0.0`) |
-| `--auth=bearer\|basic\|apikey` | Declare a global security scheme |
-
-### Swagger UI page
-
-`--swagger` writes `swagger.php` to the folder CodeIgniter loads views from (`VIEWPATH`, normally
-`application/views/`), whatever the application folder is called and wherever Composer's `vendor` folder
-lives. Because the file is rewritten each time, keep local changes in a copy under another name.
-
-The page:
-
-* loads Swagger UI from the jsDelivr CDN, pinned to the version in `SwaggerUiExporter::UI_VERSION`
-  (the browser needs internet access)
-* calls `base_url()`, so the `url` helper must be loaded (it is autoloaded in most apps)
-* is a plain CodeIgniter view; `$swaggerFile` is an optional variable holding the spec URL and
-  defaults to `base_url('swagger-api.json')`
-* shows `Could not load <url>: HTTP 404` when the spec cannot be fetched
-
-It fetches the spec over HTTP, so `swagger-api.json` must be reachable by URL. `application/storage` is not
-public, so pick one of these.
-
-**A. Serve it with a route.** The file stays in `application/storage` and can sit behind your auth.
+`swagger.php` is a view that loads `swagger-api.json` from a public URL, so re-running
+`router:list` refreshes the docs without regenerating the page. Load it from a controller
+(it needs the `url` helper) and put the JSON in a public folder with `--out`:
 
 ```php
-// application/config/routes.php
-$route['swagger']['GET']          = 'api/Docs/ui';
-$route['swagger-api.json']['GET'] = 'api/Docs/spec';
-```
-
-```php
-// application/controllers/api/Docs.php
-class Docs extends CI_Controller
-{
-    /** @hidden */
-    public function ui()
-    {
-        $this->load->view('swagger');
-    }
-
-    /** @hidden */
-    public function spec()
-    {
-        $file = APPPATH . 'storage' . DIRECTORY_SEPARATOR . 'swagger-api.json';
-
-        if (!is_file($file)) {
-            return $this->output->set_status_header(404)->set_content_type('application/json', 'utf-8')
-                ->set_output(json_encode(['message' => 'Run: php ci3 router:list']));
-        }
-
-        return $this->output->set_content_type('application/json', 'utf-8')
-            ->set_header('Cache-Control: no-store')->set_output(file_get_contents($file));
-    }
-}
-```
-
-`@hidden` keeps these two endpoints out of the generated spec.
-
-**B. Write it to a public folder.** Run `php ci3 router:list --out=docs`, then point the view at the file.
-Anyone who can open the page can also download the file.
-
-```php
+$this->load->helper('url');
 $this->load->view('swagger', ['swaggerFile' => base_url('docs/swagger-api.json')]);
 ```
 
-Notes:
+Swagger UI itself is loaded from a CDN.
 
-* If your web server serves some folders straight from disk (the bundled `Caddyfile` and `nginx.conf` do this for
-  `/docs/*`, `/assets/*` and `/upload/*`), a route under those paths never reaches PHP. Use another path for
-  option A.
-* The spec and the page list every route, parameter and validation rule. Protect them like any internal tool,
-  or leave the routes out in production.
-* `swagger.php` starts with CodeIgniter's `BASEPATH` guard, so opening the file directly only prints
-  `No direct script access allowed`.
+| Option | Description |
+| --- | --- |
+| `--swagger` | Also write `swagger.php` |
+| `--out=dir` | Output directory, relative to the project root or absolute. Default `application/storage` |
+| `--server=URL` | Put this URL in the spec's `servers` |
+| `--title="My API"` | `info.title` |
+| `--api-version=1.2.0` | `info.version` (default `1.0.0`) |
+| `--auth=bearer\|basic\|apikey` | Declare a global security scheme |
 
 ### Server URL
 
-In the CLI the app cannot know the port you published or the sub folder you deploy to, so the spec only
-gets a `servers` entry when you state one, in this order:
+The CLI cannot know the port you published or the sub folder you deploy to, so the spec
+only gets a `servers` entry when you state one, in this order:
 
 1. `--server=https://api.example.com`
 2. `APP_URL` or `BASE_URL` environment variable (e.g. `environment:` in compose.yml)
 3. `base_url` from `config.php`, unless it is the bare `http://localhost` placeholder
 
-Otherwise `servers` is left out of the JSON and the page decides in the browser. It uses `base_url()` of the
-request that renders it, which already reflects the host, the published port and a sub folder as long as your
-`base_url` is built from the request (the `HTTP_HOST` + script directory logic in `config.php`):
-
-| Page opened at | API calls go to |
-| --- | --- |
-| `http://localhost:8074/swagger` | `http://localhost:8074` |
-| `https://host/myapp/swagger` | `https://host/myapp` |
-
-A `servers` entry already in the JSON is kept. Add `?server=https://host/app` to the page URL to override it
-for one session. Behind a reverse proxy that changes the host or scheme, set `--server` / `APP_URL`, or use
-`?server=`.
+Otherwise `servers` is left out and `swagger.php` works it out from the address you opened
+it at (`http://localhost:8074/swagger` calls `http://localhost:8074`, and
+`https://host/myapp/swagger` calls `https://host/myapp`), so the same files work in
+a container, behind a proxy or in a sub folder. Add `?server=https://host/app` to the page URL
+to override it for one session.
 
 ### What is detected automatically
 
@@ -310,13 +246,11 @@ public function create() { ... }
 
 Annotations override anything inferred from the code.
 
-Generated files:
+Generated files are stored in:
 
-| File | Location |
-| --- | --- |
-| `swagger-api.json` | `application/storage/`, or the folder given with `--out` |
-| `postman_collection.json`, `postman_environment.json` | `application/storage/` |
-| `swagger.php` (with `--swagger`) | the views folder (`VIEWPATH`, normally `application/views/`) |
+```bash
+application/storage/
+```
 
 ---
 
@@ -338,12 +272,35 @@ php ci3 make:model Admin/Users --r
 
 Adds resource helper methods such as:
 
-* insert
-* update
-* delete
-* insertIfNotExists and storeOrUpdate (see below)
-* pagination helpers
-* filtering helpers
+* `insert()` for batch insert
+* `insertIfNotExists()`
+* `storeOrUpdate()`
+
+See [Insert or Update Helpers](#insert-or-update-helpers).
+
+`get()`, `find()`, `create()`, `update()`, `destroy()`, `datatables()` and `totalRecords()` are always generated.
+
+---
+
+## Generate Model for Another Connection
+
+```bash
+php ci3 make:model Admin/Users --r --db=pgsql
+```
+
+The queries in the model follow the `dbdriver` of that connection in `database.php`.
+`--db=` needs `=` in `permitted_uri_chars`, see [Installation](./README.md#installation).
+
+---
+
+## Load the Model
+
+The class is named `M_Users`. CodeIgniter needs the file to have the same name, `M_Users.php`:
+
+```php
+$this->load->model('Admin/M_Users', 'm_users');
+$this->m_users->get();
+```
 
 ---
 
@@ -374,6 +331,8 @@ php ci3 make:model Admin/Users --soft-delete
 ```
 
 Adds soft delete support automatically.
+
+It is off by default, set `$softDelete` to `TRUE` in the model to turn it on.
 
 ---
 
@@ -446,6 +405,19 @@ fields.
 
 ---
 
+## Generate Migration for Another Connection
+
+```bash
+php ci3 make:migration users --db=mysql
+```
+
+The migration then creates the table on that connection. The migration version is still stored on the default connection.
+
+With CodeIgniter 3.1.13 on PHP 8.1 or newer, this only works when both connections use the same kind of driver.
+CodeIgniter itself quotes names wrongly when, for example, `postgre` and `mysqli` are used in the same process.
+
+---
+
 # Generate Seeder
 
 Generate seeder from existing database table.
@@ -493,12 +465,12 @@ php ci3 make:faker users --limit=100
 
 ## Fallback Faker Fields
 
-If table metadata cannot be resolved, Seeder CI3 falls back to default fields such as:
+If the table does not exist yet, Seeder CI3 falls back to these fields:
 
-* `username`
-* `full_name`
+* `created_by`
+* `updated_by`
 
-to ensure faker generation still works in minimal environments.
+Columns with a type that can not be guessed (`enum`, `uuid`, `blob`, ...) are left out, add them by hand if they are required.
 
 ---
 
@@ -622,19 +594,36 @@ Useful for:
 
 ---
 
-# PostgreSQL Helper
+# Insert or Update Helpers
 
-Seeder CI3 includes:
+Models generated with `--r` include:
 
 ```php
-storeOrUpdate()
+insertIfNotExists($param, $conditions = [], &$inserted = null)
+storeOrUpdate($param, $conditions = [])
 ```
 
-for PostgreSQL-friendly UPSERT-like workflows.
+Both return the row as an object.
 
 ---
 
-## Example With Explicit Conditions
+## How the Row Is Found
+
+- With `$conditions`, the row is looked for with those fields
+- Without `$conditions`, every field in `$param` is used, except the ones in `$exceptions`
+- `NULL` is compared with `IS NULL`
+- If several rows match, only the latest one (highest primary key) is used
+- If nothing is left to compare, an `InvalidArgumentException` is thrown
+
+Fields in `$exceptions` are skipped in `$conditions` too. Put datetime, encrypted, hashed and JSON fields there:
+
+```php
+protected $exceptions = ["created_by", "created_at", "updated_by", "updated_at", "password"];
+```
+
+---
+
+## Insert If Not Exists
 
 ```php
 $param = [
@@ -643,12 +632,25 @@ $param = [
     'password' => password_hash('password1', PASSWORD_BCRYPT),
 ];
 
-$conditions = [
+$row = $this->m_users->insertIfNotExists($param, ['username' => 'myusername'], $inserted);
+
+if (!$inserted) {
+    // The row was already there, nothing was changed
+}
+```
+
+---
+
+## Store or Update With Explicit Conditions
+
+```php
+$param = [
     'name' => 'myname',
     'username' => 'myusername',
+    'password' => password_hash('password1', PASSWORD_BCRYPT),
 ];
 
-$res = $this->mymodel->storeOrUpdate($param, $conditions);
+$row = $this->m_users->storeOrUpdate($param, ['username' => 'myusername']);
 ```
 
 This will:
@@ -658,22 +660,63 @@ This will:
 
 ---
 
-## Example Using Automatic Conditions
+## Store or Update Using Automatic Conditions
 
 ```php
-$param = [
-    'name' => 'myname',
-    'username' => 'myusername',
-    'password' => password_hash('password1', PASSWORD_BCRYPT),
-];
-
-$res = $this->mymodel->storeOrUpdate($param);
+$row = $this->m_users->storeOrUpdate($param);
 ```
 
-If no explicit conditions are provided:
+Here the row is found with `name` and `username`. `password` is in `$exceptions`, so it is only written.
 
-- The library automatically derives conditions from `$param`
-- Exception fields are excluded automatically
+---
+
+## Atomic Upsert With a Unique Index
+
+PostgreSQL, MySQL/MariaDB and SQLite only. Set `$uniqueKeys` in the model to the columns of an existing unique index:
+
+```php
+protected $uniqueKeys = ["username"];
+```
+
+`storeOrUpdate()` then ignores `$conditions` and does the upsert on that index. Every unique key must be in `$param`.
+
+Use this when several requests can write the same new row at the same moment. Without it, MySQL and MariaDB can deadlock:
+the request that loses is rolled back. With `db_debug` off it gets `null`, with `db_debug` on CodeIgniter shows the database error.
+
+---
+
+## Supported Drivers
+
+The query depends on the `dbdriver` of the connection the model was generated for.
+Generate the model again if you move it to another database.
+
+| `dbdriver` | `insertIfNotExists()` | `storeOrUpdate()` | `$uniqueKeys` |
+| --- | --- | --- | --- |
+| `postgre` | One query | One query, or `INSERT ... ON CONFLICT DO UPDATE` | Yes |
+| `mysqli` | `INSERT ... WHERE NOT EXISTS` | `INSERT` then `UPDATE` in a transaction, or `INSERT ... ON DUPLICATE KEY UPDATE` | Yes |
+| `sqlite3` | `INSERT ... WHERE NOT EXISTS` | `INSERT` then `UPDATE` in a transaction, or `INSERT ... ON CONFLICT DO UPDATE` (SQLite 3.24+) | Yes |
+| `sqlsrv` | `INSERT ... WHERE NOT EXISTS` | `MERGE` | No |
+| `oci8`, `pdo` | `INSERT ... WHERE NOT EXISTS` | `MERGE` | No |
+| others | Query builder, not atomic | Query builder, not atomic | No |
+
+Notes:
+
+- `pdo` always means Oracle. For MySQL, PostgreSQL or SQLite use `mysqli`, `postgre` or `sqlite3`
+- Oracle stores an empty string as `NULL`, so an empty string is compared with `IS NULL` there
+- On Oracle, `create()` depends on `insert_id()`, which CodeIgniter's `oci8` driver does not support. Use `storeOrUpdate()` or `insertIfNotExists()` to get the row back
+
+---
+
+## With Soft Delete
+
+With `--soft-delete`, set `$softDelete` to `TRUE` in the model to turn it on:
+
+```php
+protected $softDelete = TRUE;
+```
+
+- Soft deleted rows are ignored, so a new row is inserted
+- With `$uniqueKeys`, the soft deleted row that has the same key is restored instead
 
 ---
 

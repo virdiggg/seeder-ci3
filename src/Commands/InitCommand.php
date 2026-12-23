@@ -3,7 +3,7 @@
 namespace Virdiggg\SeederCi3\Commands;
 
 use Virdiggg\SeederCi3\Console\Command;
-use Virdiggg\SeederCi3\Utils\{File, Str};
+use Virdiggg\SeederCi3\Utils\{File, LegacyHook, Str};
 
 class InitCommand extends Command
 {
@@ -46,33 +46,27 @@ class InitCommand extends Command
     $templateExamplePath = $viewPath . DIRECTORY_SEPARATOR . 'example.php';
     $templateHelperPath = APPPATH . 'helpers' . DIRECTORY_SEPARATOR . 'template_helper.php';
 
-    $sourceWrapper = APPPATH . 'vendor' . DIRECTORY_SEPARATOR . 'virdiggg' . DIRECTORY_SEPARATOR
-      . 'seeder-ci3' . DIRECTORY_SEPARATOR . 'bootstrap' . DIRECTORY_SEPARATOR . 'wrapper.php';
-    $sourceExample = APPPATH . 'vendor' . DIRECTORY_SEPARATOR . 'virdiggg' . DIRECTORY_SEPARATOR
-      . 'seeder-ci3' . DIRECTORY_SEPARATOR . 'bootstrap' . DIRECTORY_SEPARATOR . 'example.php';
-    $sourceHelper = APPPATH . 'vendor' . DIRECTORY_SEPARATOR . 'virdiggg' . DIRECTORY_SEPARATOR
-      . 'seeder-ci3' . DIRECTORY_SEPARATOR . 'bootstrap' . DIRECTORY_SEPARATOR . 'template_helper.php';
+    $sourceWrapper = SEEDER_ROOT_PATH . 'bootstrap' . DIRECTORY_SEPARATOR . 'wrapper.php';
+    $sourceExample = SEEDER_ROOT_PATH . 'bootstrap' . DIRECTORY_SEPARATOR . 'example.php';
+    $sourceHelper = SEEDER_ROOT_PATH . 'bootstrap' . DIRECTORY_SEPARATOR . 'template_helper.php';
 
     if (!file_exists($templateWrapperPath)) {
       copy($sourceWrapper, $templateWrapperPath);
-      @chmod($sourceWrapper, 0755);
-      echo $this->str->greenText("Successfully created: " . $sourceWrapper);
+      echo $this->str->greenText("Successfully created: " . $templateWrapperPath);
     } else {
       echo $this->str->yellowText("Template file already exists");
     }
 
     if (!file_exists($templateExamplePath)) {
       copy($sourceExample, $templateExamplePath);
-      @chmod($sourceExample, 0755);
-      echo $this->str->greenText("Successfully created: " . $sourceExample);
+      echo $this->str->greenText("Successfully created: " . $templateExamplePath);
     } else {
       echo $this->str->yellowText("Example file already exists");
     }
 
     if (!file_exists($templateHelperPath)) {
       copy($sourceHelper, $templateHelperPath);
-      @chmod($sourceHelper, 0755);
-      echo $this->str->greenText("Successfully created: " . $sourceHelper);
+      echo $this->str->greenText("Successfully created: " . $templateHelperPath);
     } else {
       echo $this->str->yellowText("Template helper file already exists");
     }
@@ -82,8 +76,7 @@ class InitCommand extends Command
   {
     $appPath = APPPATH . 'controllers' . DIRECTORY_SEPARATOR . 'App_ci3.php';
 
-    $templatePath = APPPATH . 'vendor' . DIRECTORY_SEPARATOR . 'virdiggg' . DIRECTORY_SEPARATOR
-      . 'seeder-ci3' . DIRECTORY_SEPARATOR . 'bootstrap' . DIRECTORY_SEPARATOR . 'App_ci3.php';
+    $templatePath = SEEDER_ROOT_PATH . 'bootstrap' . DIRECTORY_SEPARATOR . 'App_ci3.php';
 
     if (!file_exists($appPath)) {
       copy($templatePath, $appPath);
@@ -112,8 +105,7 @@ class InitCommand extends Command
   {
     $target = FCPATH . 'ci3';
 
-    $source = APPPATH . 'vendor' . DIRECTORY_SEPARATOR . 'virdiggg' . DIRECTORY_SEPARATOR
-      . 'seeder-ci3' . DIRECTORY_SEPARATOR . 'bootstrap' . DIRECTORY_SEPARATOR . 'ci3';
+    $source = SEEDER_ROOT_PATH . 'bootstrap' . DIRECTORY_SEPARATOR . 'ci3';
 
     $shouldCopy = true;
 
@@ -143,13 +135,13 @@ class InitCommand extends Command
     } elseif (file_exists($defaultConfigFile)) {
       $target = $defaultConfigFile;
     } else {
-      $target = null;
+      $target = $defaultConfigFile;
     }
 
     $defaultConfig = SEEDER_ROOT_PATH . 'bootstrap' . DIRECTORY_SEPARATOR . 'seeder.php';
 
     if (!file_exists($target)) {
-      file_put_contents($target, $defaultConfig);
+      copy($defaultConfig, $target);
       echo $this->str->greenText("Successfully created: " . $target);
       return;
     }
@@ -194,7 +186,7 @@ class InitCommand extends Command
 
     if (!file_exists($postMigrationPath)) {
       copy($postMigration, $postMigrationPath);
-      echo $this->str->greenText("Successfully created: " . $postMigration);
+      echo $this->str->greenText("Successfully created: " . $postMigrationPath);
     } else {
       echo $this->str->yellowText("Post Migration hooks already exists");
     }
@@ -204,7 +196,7 @@ class InitCommand extends Command
 
     if (!file_exists($preMigrationPath)) {
       copy($preMigration, $preMigrationPath);
-      echo $this->str->greenText("Successfully created: " . $preMigration);
+      echo $this->str->greenText("Successfully created: " . $preMigrationPath);
     } else {
       echo $this->str->yellowText("Pre Migration hooks already exists");
     }
@@ -216,93 +208,12 @@ class InitCommand extends Command
   {
     $legacyApp = APPPATH . 'controllers' . DIRECTORY_SEPARATOR . 'App.php';
 
-    if (!file_exists($legacyApp)) {
-      return;
+    $result = (new LegacyHook())->migrate($legacyApp, $postMigrationPath);
+
+    if ($result['status'] === LegacyHook::MIGRATED) {
+      echo $this->str->greenText($result['message']);
+    } elseif ($result['status'] !== LegacyHook::NOTHING) {
+      echo $this->str->redText('WARNING: ' . $result['message']);
     }
-
-    $content = file_get_contents($legacyApp);
-
-    if (!$content) {
-      return;
-    }
-
-    /**
-     * Match:
-     * if ($this->migrateCalled) {
-     *     ...
-     * }
-     */
-    preg_match(
-      '/if\s*\(\s*\$this->migrateCalled\s*\)\s*\{(.*?)\n\s*\}/s',
-      $content,
-      $matches
-    );
-
-    if (!isset($matches[1])) {
-      return;
-    }
-
-    $legacyHookContent = trim($matches[1]);
-
-    if (!$legacyHookContent) {
-      return;
-    }
-
-    /**
-     * Convert $this to $CI
-     */
-    $replacements = [
-      '$this->db' => '$CI->db',
-      '$this->load' => '$CI->load',
-      '$this->logger' => '$CI->logger',
-      '$this->config' => '$CI->config',
-      '$this->session' => '$CI->session',
-      '$this->input' => '$CI->input',
-    ];
-
-    $legacyHookContent = str_replace(
-      array_keys($replacements),
-      array_values($replacements),
-      $legacyHookContent
-    );
-
-    $templateContent = file_get_contents($postMigrationPath);
-
-    if (!$templateContent) {
-      return;
-    }
-
-    /**
-     * Prevent duplicate migration
-     */
-    if (strpos($templateContent, $legacyHookContent) !== false) {
-      return;
-    }
-
-    /**
-     * Inject below:
-     * $CI = &get_instance();
-     */
-    $injectedContent =
-      PHP_EOL
-      . PHP_EOL
-      . '        // Migrated from legacy App::__destruct()'
-      . PHP_EOL
-      . preg_replace(
-        '/^/m',
-        '        ',
-        $legacyHookContent
-      );
-
-    $templateContent = preg_replace(
-      '/\$CI\s*=\s*&get_instance\(\);/',
-      '$0' . $injectedContent,
-      $templateContent,
-      1
-    );
-
-    file_put_contents($postMigrationPath, $templateContent);
-
-    echo $this->str->greenText("Legacy migration hooks migrated to PostMigration.php");
   }
 }

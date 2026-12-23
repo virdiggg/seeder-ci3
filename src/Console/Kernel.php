@@ -52,7 +52,7 @@ class Kernel
     // ],
     'tidy' => [
       'class' => TidyCommand::class,
-      'description' => 'Move all migration files inside "migrated" folder',
+      'description' => 'Move executed migration files inside "migrated" folder',
       'example' => 'php ci3 tidy',
       'deprecated' => false,
       'deprecated_message' => '',

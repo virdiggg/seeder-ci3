@@ -31,11 +31,12 @@ class RollbackCommand extends Command
         throw new \Exception('Rollback is not allowed');
       }
 
-      $dbConn = $this->input->option('db') ?? $this->config->dbConn;
+      // Migrations are recorded on the default connection of CodeIgniter.
+      $dbConn = $this->input->option('db');
 
-      $db = $this->CI->load->database($dbConn, true);
+      $db = $dbConn ? $this->CI->load->database($dbConn, true) : $this->CI->db;
 
-      $resOld = $db->select('version')->from('migrations')->get()->row();
+      $resOld = $db->select('version')->from($this->config->migrationTable)->get()->row();
       if (!isset($resOld->version)) {
         throw new \Exception('No migration found');
       }
@@ -106,7 +107,7 @@ class RollbackCommand extends Command
         throw new \Exception($this->CI->migration->error_string());
       }
 
-      $res = $db->select('version')->from('migrations')->get()->row();
+      $res = $db->select('version')->from($this->config->migrationTable)->get()->row();
       echo $this->str->greenText('Rollback to number ' . $res->version . ' success');
       return;
     } catch (\Throwable $th) {

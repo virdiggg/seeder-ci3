@@ -31,7 +31,7 @@ class ModelTemplate
     }
 
     /**
-     * Map a CodeIgniter dbdriver to the dialect of its hand written queries.
+     * Map a CodeIgniter dbdriver (or a dialect name) to the dialect of its hand written queries.
      * "pdo" is Oracle in this project, the same as for the datatables query.
      * Anything else gets the portable version that only uses the query builder.
      *
@@ -41,21 +41,26 @@ class ModelTemplate
      */
     public static function dialectOf($driver)
     {
-        switch (strtolower($driver)) {
+        switch (strtolower(trim($driver))) {
             case 'postgre':
             case 'pgasync':
+            case 'postgres':
+            case 'postgresql':
                 return 'postgre';
             case 'mysqli':
             case 'mysql':
+            case 'mariadb':
                 return 'mysql';
             case 'sqlite3':
             case 'sqlite':
                 return 'sqlite';
             case 'sqlsrv':
             case 'mssql':
+            case 'sqlserver':
                 return 'sqlsrv';
             case 'pdo':
             case 'oci8':
+            case 'oracle':
                 return 'oracle';
             default:
                 return 'generic';
@@ -87,8 +92,11 @@ class ModelTemplate
             }
         }
 
+        // $this->dialect may have been set by hand, so normalise it again.
+        $dialect = self::dialectOf($this->dialect);
+
         // Existing behaviour, kept as it was: these follow the driver name.
-        $isPostgre = $this->dialect === 'postgre';
+        $isPostgre = $dialect === 'postgre';
         $isPdo = $this->driver === 'pdo';
         $isSqlsrv = $this->driver === 'sqlsrv';
 
@@ -96,7 +104,7 @@ class ModelTemplate
         $properties = [];
         if ($withResources) {
             $properties[] = self::PROP_EXCEPTIONS;
-            if (in_array($this->dialect, ['postgre', 'mysql', 'sqlite'])) {
+            if (in_array($dialect, ['postgre', 'mysql', 'sqlite'])) {
                 $properties[] = self::PROP_UNIQUE_KEYS;
             }
         }
@@ -111,11 +119,14 @@ class ModelTemplate
         $methods[] = self::DESTROY;
 
         if ($withResources) {
-            $methods[] = $this->dialectConstant('INSERT_IF_NOT_EXISTS');
-            $methods[] = $this->dialectConstant('STORE_OR_UPDATE');
+            $methods[] = $this->dialectConstant('INSERT_IF_NOT_EXISTS', $dialect);
+            $methods[] = $this->dialectConstant('STORE_OR_UPDATE', $dialect);
             $methods[] = self::BUILD_MATCH;
             $methods[] = self::QUOTE;
-            $methods[] = $this->dialectConstant('MATCH_ROW');
+            $methods[] = $this->dialectConstant('MATCH_ROW', $dialect);
+            if (!$isPostgre) {
+                $methods[] = self::PIN_ROW;
+            }
             $methods[] = self::INSERT_BATCH;
             if ($isPdo) {
                 $methods[] = self::PDO_PROCEDURES;
@@ -173,8 +184,12 @@ class ModelTemplate
             'SOFT_DELETE_MATCH' => $withSoftDelete ? self::SOFT_DELETE_MATCH : '',
             'ON_CONFLICT' => $withSoftDelete ? self::ON_CONFLICT_SOFT_DELETE : self::ON_CONFLICT,
             'RESTORE' => $withSoftDelete ? self::RESTORE : '',
-            'FROM_DUAL' => in_array($this->dialect, ['mysql', 'oracle']) ? ' FROM DUAL' : '',
-            'UPSERT_SYNTAX' => isset($upsertSyntax[$this->dialect]) ? $upsertSyntax[$this->dialect] : '',
+            'FROM_DUAL' => in_array($dialect, ['mysql', 'oracle']) ? ' FROM DUAL' : '',
+            // Oracle stores an empty string as NULL, "= ''" never matches there.
+            'IS_NULL_P' => $dialect === 'oracle' ? '(is_null($p) || $p === "")' : 'is_null($p)',
+            'IS_NULL_NEW' => $dialect === 'oracle' ? '(is_null($new) || $new === "")' : 'is_null($new)',
+            'EMPTY_STRING_NOTE' => $dialect === 'oracle' ? ' (and an empty string, Oracle stores it as NULL)' : '',
+            'UPSERT_SYNTAX' => isset($upsertSyntax[$dialect]) ? $upsertSyntax[$dialect] : '',
             'UPSERT_RESTORE_NOTE' => $withSoftDelete
                 ? '     * A soft deleted row with the same key is restored.' . PHP_EOL . '     *'
                 : '',
@@ -186,21 +201,25 @@ class ModelTemplate
     }
 
     /**
-     * Pick the snippet of the current dialect, e.g. STORE_OR_UPDATE_POSTGRE.
-     * Dialects that share one snippet fall back to the "_DEFAULT" one.
+     * Pick the snippet of a dialect, e.g. STORE_OR_UPDATE_POSTGRE.
+     * Dialects that share one snippet use the "_DEFAULT" one, and the portable
+     * "_GENERIC" one is the last resort, so there is always a snippet.
      *
      * @param string $base
+     * @param string $dialect
      *
      * @return string
      */
-    private function dialectConstant($base)
+    private function dialectConstant($base, $dialect)
     {
-        $specific = __CLASS__ . '::' . $base . '_' . strtoupper($this->dialect);
-        if (defined($specific)) {
-            return constant($specific);
+        foreach ([strtoupper($dialect), 'DEFAULT', 'GENERIC'] as $suffix) {
+            $name = __CLASS__ . '::' . $base . '_' . $suffix;
+            if (defined($name)) {
+                return constant($name);
+            }
         }
 
-        return constant(__CLASS__ . '::' . $base . '_DEFAULT');
+        throw new \LogicException('No snippet for ' . $base);
     }
 
     /**
@@ -336,7 +355,6 @@ PHP;
         }
         // Free up memory
         $query->free_result();
-        $this->_database->close();
 
         return $result;
     }
@@ -603,6 +621,12 @@ PHP;
         if (count($this->uniqueKeys) > 0) {
             // Atomic upsert on the unique index, $conditions is not used.
             $keys = array_map([$this, "quote"], $this->uniqueKeys);
+            foreach ($this->uniqueKeys as $key) {
+                if (!array_key_exists($key, $param)) {
+                    throw new InvalidArgumentException("Missing unique key field: $key");
+                }
+            }
+
             $update = [];
             foreach ($columns as $column) {
                 if (!in_array($column, $keys)) {
@@ -723,6 +747,7 @@ PHP;
             return $this->matchRow($find);
         }
 
+        $after = $this->pinRow($where, $after);
         $this->_database->trans_start();
         $result = $this->_database->query(
             "INSERT INTO $table (" . join(", ", $columns) . ") "
@@ -808,6 +833,7 @@ PHP;
             return $this->matchRow($find);
         }
 
+        $after = $this->pinRow($where, $after);
         $this->_database->trans_start();
         $result = $this->_database->query(
             "INSERT INTO $table (" . join(", ", $columns) . ") "
@@ -862,26 +888,25 @@ PHP;
         $table = $this->_database->escape_identifiers($this->_table);
         $primary = $this->_database->escape_identifiers($this->primary);
         $match = $this->quote("ci_match");
+        $after = $this->pinRow($where, $after);
 
-        $source = $update = $insert = [];
+        // The values are not selected in USING: an untyped NULL there breaks date columns.
+        $update = [];
         foreach ($columns as $i => $column) {
-            $source[] = $values[$i] . " AS $column";
-            $insert[] = "src.$column";
             // MERGE can not update a column used in its ON clause.
             if ($column !== $primary) {
-                $update[] = "tgt.$column = src.$column";
+                $update[] = "tgt.$column = " . $values[$i];
             }
         }
         $matched = count($update) > 0 ? "WHEN MATCHED THEN UPDATE SET " . join(", ", $update) . " " : "";
 
         $this->_database->query(
             "MERGE INTO $table tgt "
-            . "USING (SELECT " . join(", ", $source) . ", "
-            . "(SELECT $primary FROM (SELECT $primary FROM $table WHERE " . join(" AND ", $where) . " ORDER BY $primary DESC) WHERE ROWNUM = 1) AS $match "
+            . "USING (SELECT (SELECT $primary FROM (SELECT $primary FROM $table WHERE " . join(" AND ", $where) . " ORDER BY $primary DESC) WHERE ROWNUM = 1) AS $match "
             . "FROM DUAL) src "
             . "ON (tgt.$primary = src.$match) "
             . $matched
-            . "WHEN NOT MATCHED THEN INSERT (" . join(", ", $columns) . ") VALUES (" . join(", ", $insert) . ")"
+            . "WHEN NOT MATCHED THEN INSERT (" . join(", ", $columns) . ") VALUES (" . join(", ", $values) . ")"
         );
 
         return $this->matchRow($after);
@@ -920,14 +945,14 @@ PHP;
         $table = $this->_database->escape_identifiers($this->_table);
         $primary = $this->_database->escape_identifiers($this->primary);
         $match = $this->quote("ci_match");
+        $after = $this->pinRow($where, $after);
 
-        $source = $update = $insert = [];
+        // The values are not selected in USING: an untyped NULL there breaks date columns.
+        $update = [];
         foreach ($columns as $i => $column) {
-            $source[] = $values[$i] . " AS $column";
-            $insert[] = "src.$column";
             // The primary key is usually an identity column, it can not be updated.
             if ($column !== $primary) {
-                $update[] = "tgt.$column = src.$column";
+                $update[] = "tgt.$column = " . $values[$i];
             }
         }
         $matched = count($update) > 0 ? "WHEN MATCHED THEN UPDATE SET " . join(", ", $update) . " " : "";
@@ -935,11 +960,10 @@ PHP;
         // HOLDLOCK makes MERGE safe against a concurrent request inserting the same row.
         $this->_database->query(
             "MERGE INTO $table WITH (HOLDLOCK) AS tgt "
-            . "USING (SELECT " . join(", ", $source) . ", "
-            . "(SELECT TOP 1 $primary FROM $table WHERE " . join(" AND ", $where) . " ORDER BY $primary DESC) AS $match) AS src "
+            . "USING (SELECT (SELECT TOP 1 $primary FROM $table WHERE " . join(" AND ", $where) . " ORDER BY $primary DESC) AS $match) AS src "
             . "ON tgt.$primary = src.$match "
             . $matched
-            . "WHEN NOT MATCHED THEN INSERT (" . join(", ", $columns) . ") VALUES (" . join(", ", $insert) . ");"
+            . "WHEN NOT MATCHED THEN INSERT (" . join(", ", $columns) . ") VALUES (" . join(", ", $values) . ");"
         );
 
         return $this->matchRow($after);
@@ -968,6 +992,7 @@ PHP;
     public function storeOrUpdate($param, $conditions = []) {
         list(, , , $where, $after) = $this->buildMatch($param, $conditions);
 
+        $after = $this->pinRow($where, $after);
         $this->_database->trans_start();
         $existing = $this->matchRow($where);
         if ($existing) {
@@ -1019,7 +1044,7 @@ PHP;
      *
      * $conditions tells which row we are talking about. When it is empty, every
      * field in $param is used instead, except the ones in $this->exceptions.
-     * A NULL value is compared with IS NULL.
+     * A NULL value@@EMPTY_STRING_NOTE@@ is compared with IS NULL.
      *
      * @param array $param
      * @param array $conditions
@@ -1048,11 +1073,11 @@ PHP;
             }
 
             $column = $this->quote($key);
-            $where[] = is_null($p) ? "$column IS NULL" : "$column = " . $this->_database->escape($p);
+            $where[] = @@IS_NULL_P@@ ? "$column IS NULL" : "$column = " . $this->_database->escape($p);
 
             // $param may give the row a new value for that field.
             $new = array_key_exists($key, $param) ? $param[$key] : $p;
-            $after[] = is_null($new) ? "$column IS NULL" : "$column = " . $this->_database->escape($new);
+            $after[] = @@IS_NULL_NEW@@ ? "$column IS NULL" : "$column = " . $this->_database->escape($new);
         }
 
         if (count($where) === 0) {
@@ -1162,6 +1187,33 @@ PHP;
         }
 
         return $this->_database->order_by($this->primary, "DESC")->limit(1)->get()->row();
+    }
+PHP;
+
+    /**
+     * PostgreSQL does not need it, its RETURNING gives back the written row itself.
+     */
+    const PIN_ROW = <<<'PHP'
+    /**
+     * Conditions that find the row again once storeOrUpdate() has written it.
+     *
+     * When $param changes a field used to find the row, another row may already have
+     * the new value, so the row is looked up by its primary key instead of by $after.
+     *
+     * @param array $where
+     * @param array $after
+     *
+     * @return array
+     */
+    protected function pinRow($where, $after) {
+        if ($where === $after) {
+            return $after;
+        }
+
+        $row = $this->matchRow($where);
+        return $row
+            ? [$this->quote($this->primary) . " = " . $this->_database->escape($row->{$this->primary})]
+            : $after;
     }
 PHP;
 
@@ -1317,7 +1369,7 @@ PHP;
     /**
      * Parse datatables.
      *
-     * @param array      $result
+     * @param array      $length
      * @param string|int $start
      *
      * @return array
@@ -1360,7 +1412,6 @@ PHP;
 
         // Free up memory
         $query->free_result();
-        $this->_database->close();
 
         return $result;
     }
@@ -1394,7 +1445,7 @@ PHP;
         if (!empty($search)) {
             // Your LIKE query.
             // $search = $this->_database->escape_like_str(strtolower($search));
-            // $q[] = [
+            // $q = [
             //     "LOWER(name) LIKE '%$search%' ESCAPE '!'",
             //     "LOWER(phone) LIKE '%$search%' ESCAPE '!'",
             // ];
@@ -1405,7 +1456,8 @@ PHP;
 
         // WHERE statement only if $where is not empty
         $whereStr = count($where) > 0 ? "WHERE " . join(" AND ", $where) : "";
-        $subqStart = $start + $length; // Limit
+        $first = $start + 1; // Row numbers start at 1
+        $last = $start + $length;
 
         // Define what you want to select here.
         $subq = "SELECT *
@@ -1417,17 +1469,16 @@ PHP;
         // You can modify this according to your needs,
         // but we will use this as default.
         $finalQuery = "SELECT * FROM (
-            SELECT INNERQ.*, ROWNUM RNUM FROM ($subq) AS INNERQ WHERE ROWNUM <= $subqStart
-        ) OUTERQ WHERE OUTERQ.RNUM >= $start";
+            SELECT INNERQ.*, ROWNUM RNUM FROM ($subq) INNERQ WHERE ROWNUM <= $last
+        ) OUTERQ WHERE OUTERQ.RNUM >= $first ORDER BY OUTERQ.RNUM ASC";
 
         $query = $this->_database->query($finalQuery);
         $result = $query->result();
 
         // Free up memory
         $query->free_result();
-        $this->_database->close();
 
-        unset($where, $whereStr, $subq, $subqStart, $finalQuery);
+        unset($where, $whereStr, $subq, $first, $last, $finalQuery);
         return $result;
     }
 PHP;
@@ -1460,7 +1511,7 @@ PHP;
         if (!empty($search)) {
             // Your LIKE query.
             // $search = $this->_database->escape_like_str(strtolower($search));
-            // $q[] = [
+            // $q = [
             //     "LOWER(CONVERT(VARCHAR(MAX), name)) LIKE '%$search%' ESCAPE '!'",
             //     "LOWER(CONVERT(VARCHAR(MAX), phone)) LIKE '%$search%' ESCAPE '!'",
             // ];
@@ -1471,29 +1522,29 @@ PHP;
 
         // WHERE statement only if $where is not empty
         $whereStr = count($where) > 0 ? "WHERE " . join(" AND ", $where) : "";
-        $subqStart = $start + $length; // Limit
+        $first = $start + 1; // Row numbers start at 1
+        $last = $start + $length;
 
         // Define what you want to select here.
         // You can use custom order for ROW_NUMBER () here. Example:
         // (ORDER BY \"{$this->primary}\" ASC, created_at DESC, code ASC)
         $subq = "SELECT *, ROW_NUMBER () OVER (ORDER BY \"{$this->primary}\" ASC) AS rownum
             FROM \"{$this->_table}\"
-            $whereStr
-            ORDER BY \"{$this->primary}\" ASC";
+            $whereStr";
 
         // We will wrap your query here.
         // You can modify this according to your needs,
         // but we will use this as default.
-        $finalQuery = "SELECT * FROM ($subq) INNERQ WHERE INNERQ.rownum BETWEEN $start AND $subqStart";
+        // SQL Server does not allow ORDER BY inside $subq, so the order is applied here.
+        $finalQuery = "SELECT * FROM ($subq) INNERQ WHERE INNERQ.rownum BETWEEN $first AND $last ORDER BY INNERQ.rownum ASC";
 
         $query = $this->_database->query($finalQuery);
         $result = $query->result();
 
         // Free up memory
         $query->free_result();
-        $this->_database->close();
 
-        unset($where, $whereStr, $subq, $subqStart, $finalQuery);
+        unset($where, $whereStr, $subq, $first, $last, $finalQuery);
         return $result;
     }
 PHP;

@@ -43,7 +43,7 @@ class MakeFakerCommand extends Command
 
       $_params = $this->parsingParams($dbConn, $databases, $name);
 
-      file_put_contents($_params['path'], $_params['content']);
+      $this->fl->write($_params['path'], $_params['content']);
 
       echo "Faker created: " . $this->str->greenText($_params['path']);
 
@@ -56,7 +56,7 @@ class MakeFakerCommand extends Command
 
   private function parseName($dbConn, $name)
   {
-    $tableName = strtolower(str_replace('\\', '_', $name));
+    $tableName = strtolower(str_replace(['\\', '/'], '_', trim($name, '\\/')));
 
     $db = get_instance()->load->database($dbConn, true);
 
@@ -109,7 +109,7 @@ class MakeFakerCommand extends Command
 
     $parsedName = $this->parseName($dbConn, $name);
 
-    $constructors = $this->config->constructors['migration'] ?? [];
+    $constructors = $this->config->constructors['seed'] ?? [];
 
     $template = new SeederTemplate($dbConn, $driver, $this->config->dateTime);
 

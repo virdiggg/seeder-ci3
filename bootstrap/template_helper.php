@@ -109,7 +109,7 @@ if ( ! function_exists('assets'))
      */
     function assets(string $name): string
     {
-        return base_url('assets/'.trim($name, '//'));
+        return get_instance()->config->base_url('assets/'.trim($name, '//'));
     }
 }
 
@@ -122,6 +122,6 @@ if ( ! function_exists('uploads'))
      */
     function uploads(string $name): string
     {
-        return base_url('upload/'.trim($name, '//'));
+        return get_instance()->config->base_url('upload/'.trim($name, '//'));
     }
 }

@@ -41,7 +41,7 @@ class MakeMigrationCommand extends Command
 
       $_params = $this->parsingParams($dbConn, $databases, $name);
 
-      file_put_contents($_params['path'], $_params['content']);
+      $this->fl->write($_params['path'], $_params['content']);
 
       echo "Migration created: " . $this->str->greenText($_params['path']);
 
@@ -54,7 +54,7 @@ class MakeMigrationCommand extends Command
 
   private function parseName($dbConn, $name, $params)
   {
-    $tableName = strtolower(str_replace('\\', '_', $name));
+    $tableName = strtolower(str_replace(['\\', '/'], '_', trim($name, '\\/')));
 
     $db = get_instance()->load->database($dbConn, true);
 
@@ -83,6 +83,7 @@ class MakeMigrationCommand extends Command
     $driver = $databases[$dbConn]['dbdriver'] ?? 'mysqli';
 
     $params = $this->input->options();
+    $params['db'] = $dbConn;
 
     $parsedName = $this->parseName($dbConn, $name, $params);
 

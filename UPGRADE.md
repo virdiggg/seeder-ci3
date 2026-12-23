@@ -44,7 +44,49 @@ This command will automatically:
 * Publish Seeder CI3 configuration
 * Publish migration hooks
 * Publish new entry point controller
-* Migrate compatible legacy migration hooks
+* Copy the migration callback from `App::__destruct()` to `application/hooks/PostMigration.php`
+
+`App.php` itself is not changed. It is safe to run the command again, the callback is only copied once.
+
+---
+
+## Migration Callback From `App::__destruct()`
+
+In 2.x the callback runs after `php index.php app migrate`:
+
+```php
+public function __destruct()
+{
+    if ($this->migrateCalled) {
+        $this->db->query("GRANT SELECT ON ALL TABLES IN SCHEMA public TO myrole");
+    }
+}
+```
+
+In 3.x the same callback is in the hook, and runs after `php ci3 migrate`:
+
+```php
+public function handle()
+{
+    $CI = &get_instance();
+
+    // Migrated from legacy App::__destruct()
+    $CI->db->query("GRANT SELECT ON ALL TABLES IN SCHEMA public TO myrole");
+}
+```
+
+Everything inside `if ($this->migrateCalled) { ... }` is copied and `$this` becomes `$CI`. Some callbacks need your help, the command prints a warning for them:
+
+| In `App::__destruct()` | Result |
+| --- | --- |
+| Uses a property or method of `App` itself, `self::` or an imported class | Copied as a comment, adjust it by hand |
+| No `if ($this->migrateCalled) { ... }`, for example `if (!$this->migrateCalled) return;` | Not copied, move it by hand |
+| Code outside the `if` | Only the code inside the `if` is copied |
+
+`php index.php app migrate` still runs the destructor and not the hook, so the callback never runs twice.
+Once you only use `php ci3 migrate`, you can delete `App.php`.
+
+If an older 3.x version left a syntax error in `PostMigration.php`, delete that file and run `php ci3 init` again.
 
 ---
 
@@ -71,6 +113,8 @@ application/hooks/PreMigration.php
 ```
 
 instead of placing them inside controller destructors.
+
+`php ci3 migrate` does not load `App.php`, so its destructor is not called.
 
 ---
 
@@ -262,14 +306,14 @@ while preserving compatibility with legacy CodeIgniter 3 systems.
 For most projects:
 
 ```bash
-composer update
+composer require virdiggg/seeder-ci3:^3.0
 
 php index.php app init
 
 php ci3 version
 ```
 
-Then move old migration hook logic into:
+Then check `PostMigration.php`. Move anything that was not copied into:
 
 ```bash
 application/hooks/PostMigration.php

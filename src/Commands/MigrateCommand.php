@@ -27,11 +27,19 @@ class MigrateCommand extends Command
 
       $this->CI->load->library('migration');
 
-      if (!$this->CI->migration->current()) {
+      $config = $this->env->getConfig();
+      $table = $config->migrationTable;
+      $row = $this->CI->db->select('version')->from($table)->get()->row();
+
+      // Already at the latest version. The file may be gone because of "php ci3 tidy",
+      // CodeIgniter would then complain that it can not find it.
+      $upToDate = $row && (int) $row->version === (int) $config->migrationVersion;
+
+      if (!$upToDate && !$this->CI->migration->current()) {
         throw new \Exception($this->CI->migration->error_string());
       }
 
-      $res = $this->CI->db->select('version')->from('migrations')->get()->row();
+      $res = $this->CI->db->select('version')->from($table)->get()->row();
       echo $this->str->greenText('Migrate number ' . $res->version . ' success');
 
       $this->runPostMigrationHooks();

@@ -24,7 +24,7 @@ Seeder CI3 includes:
 * Built-in faker generation
 * Route listing utilities
 * Post-migration hooks
-* PostgreSQL-friendly helpers
+* `insertIfNotExists()` and `storeOrUpdate()` for PostgreSQL, MySQL/MariaDB, SQLite, SQL Server and Oracle
 * Lightweight response wrapper controller
 * CLI-style development workflow for CodeIgniter 3
 * Blade-like templating
@@ -37,6 +37,30 @@ Install Seeder CI3 via Composer:
 
 ```bash
 composer require virdiggg/seeder-ci3
+```
+
+---
+
+CodeIgniter has to load the Composer autoloader. In `application/config/config.php`:
+
+```php
+// composer.json inside application/
+$config['composer_autoload'] = TRUE;
+
+// or composer.json in the project root
+$config['composer_autoload'] = FCPATH . 'vendor/autoload.php';
+```
+
+Options such as `--db=pgsql` or `--limit=10` need `=` in the allowed characters, in the same file:
+
+```php
+$config['permitted_uri_chars'] = 'a-z 0-9~%.:_\-=';
+```
+
+To run migrations, enable them in `application/config/migration.php`:
+
+```php
+$config['migration_enabled'] = TRUE;
 ```
 
 ---
@@ -142,6 +166,39 @@ List application routes:
 ```bash
 php ci3 router:list --postman
 ```
+
+---
+
+# Model Helpers
+
+Models generated with `--r` can insert or update a row without a separate check:
+
+```php
+// Insert only if no row matches, the row is returned either way
+$row = $this->m_users->insertIfNotExists($param, ['email' => 'me@example.com'], $inserted);
+
+// Update the matching row, or insert it
+$row = $this->m_users->storeOrUpdate($param, ['email' => 'me@example.com']);
+```
+
+The query is written for the `dbdriver` of the connection the model is generated for:
+
+| `dbdriver` | `storeOrUpdate()` |
+| --- | --- |
+| `postgre` | One query, or `ON CONFLICT DO UPDATE` with `$uniqueKeys` |
+| `mysqli` | `INSERT` then `UPDATE` in a transaction, or `ON DUPLICATE KEY UPDATE` with `$uniqueKeys` |
+| `sqlite3` | `INSERT` then `UPDATE` in a transaction, or `ON CONFLICT DO UPDATE` with `$uniqueKeys` |
+| `sqlsrv` | `MERGE` |
+| `oci8`, `pdo` (Oracle) | `MERGE` |
+| others | Query builder, not atomic |
+
+Use `--db` to generate a model for another connection:
+
+```bash
+php ci3 make:model Users --r --db=pgsql
+```
+
+See the [Usage Guide](./USAGE.md#insert-or-update-helpers) for details.
 
 ---
 

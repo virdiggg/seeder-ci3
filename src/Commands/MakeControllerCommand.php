@@ -38,7 +38,7 @@ class MakeControllerCommand extends Command
         throw new \Exception('Controller already exists');
       }
 
-      file_put_contents($_params['path'], $_params['content']);
+      $this->fl->write($_params['path'], $_params['content']);
 
       echo "Controller created: " . $this->str->greenText($_params['path']);
     } catch (\Throwable $th) {

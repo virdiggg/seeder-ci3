@@ -191,7 +191,8 @@ class Str
     $latest = $config->migrationVersion;
     if ($config->migrationType === 'timestamp') {
       $today = date('YmdHis');
-      return $today == $latest ? $today + 1 : $today;
+      // Several files can be made in the same second, the next one must still be higher.
+      return (string) ($latest >= $today ? $latest + 1 : $today);
     }
 
     echo $this->redText('WARNING: CODEIGNITER 3 MIGRATION CANNOT HANDLE MIGRATION NUMBER 1000 OR ABOVE, PLEASE USE TIMESTAMP INSTEAD ╰(*°▽°*)╯');

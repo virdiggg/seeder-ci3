@@ -57,6 +57,11 @@ Move executed migration files into the `migrated` directory.
 php ci3 tidy
 ```
 
+The latest executed version is read from the migrations table, so this needs a database connection.
+Files that have not been executed yet, or were rolled back, stay where they are.
+
+The moved files can no longer be used by `php ci3 rollback`.
+
 Useful for:
 
 * Cleaning migration directories
@@ -148,13 +153,21 @@ next to the Postman files in `application/storage`.
 
 ```bash
 php ci3 router:list                        # table + swagger-api.json
-php ci3 router:list --swagger --out=docs   # + docs/swagger.php (Swagger UI)
+php ci3 router:list --swagger              # + application/views/swagger.php (Swagger UI)
+php ci3 router:list --out=docs             # writes docs/swagger-api.json instead
 php ci3 router:list --postman              # + Postman files
 ```
 
-`swagger.php` is a small static page that loads `swagger-api.json` from its own directory,
-so re-running `router:list` refreshes the docs without regenerating the page. It has to be
-served over HTTP (browsers block `fetch()` from `file://`) and loads Swagger UI from a CDN.
+`swagger.php` is a view that loads `swagger-api.json` from a public URL, so re-running
+`router:list` refreshes the docs without regenerating the page. Load it from a controller
+(it needs the `url` helper) and put the JSON in a public folder with `--out`:
+
+```php
+$this->load->helper('url');
+$this->load->view('swagger', ['swaggerFile' => base_url('docs/swagger-api.json')]);
+```
+
+Swagger UI itself is loaded from a CDN.
 
 | Option | Description |
 | --- | --- |
@@ -259,11 +272,35 @@ php ci3 make:model Admin/Users --r
 
 Adds resource helper methods such as:
 
-* insert
-* update
-* delete
-* pagination helpers
-* filtering helpers
+* `insert()` for batch insert
+* `insertIfNotExists()`
+* `storeOrUpdate()`
+
+See [Insert or Update Helpers](#insert-or-update-helpers).
+
+`get()`, `find()`, `create()`, `update()`, `destroy()`, `datatables()` and `totalRecords()` are always generated.
+
+---
+
+## Generate Model for Another Connection
+
+```bash
+php ci3 make:model Admin/Users --r --db=pgsql
+```
+
+The queries in the model follow the `dbdriver` of that connection in `database.php`.
+`--db=` needs `=` in `permitted_uri_chars`, see [Installation](./README.md#installation).
+
+---
+
+## Load the Model
+
+The class is named `M_Users`. CodeIgniter needs the file to have the same name, `M_Users.php`:
+
+```php
+$this->load->model('Admin/M_Users', 'm_users');
+$this->m_users->get();
+```
 
 ---
 
@@ -294,6 +331,8 @@ php ci3 make:model Admin/Users --soft-delete
 ```
 
 Adds soft delete support automatically.
+
+It is off by default, set `$softDelete` to `TRUE` in the model to turn it on.
 
 ---
 
@@ -366,6 +405,19 @@ fields.
 
 ---
 
+## Generate Migration for Another Connection
+
+```bash
+php ci3 make:migration users --db=mysql
+```
+
+The migration then creates the table on that connection. The migration version is still stored on the default connection.
+
+With CodeIgniter 3.1.13 on PHP 8.1 or newer, this only works when both connections use the same kind of driver.
+CodeIgniter itself quotes names wrongly when, for example, `postgre` and `mysqli` are used in the same process.
+
+---
+
 # Generate Seeder
 
 Generate seeder from existing database table.
@@ -413,12 +465,12 @@ php ci3 make:faker users --limit=100
 
 ## Fallback Faker Fields
 
-If table metadata cannot be resolved, Seeder CI3 falls back to default fields such as:
+If the table does not exist yet, Seeder CI3 falls back to these fields:
 
-* `username`
-* `full_name`
+* `created_by`
+* `updated_by`
 
-to ensure faker generation still works in minimal environments.
+Columns with a type that can not be guessed (`enum`, `uuid`, `blob`, ...) are left out, add them by hand if they are required.
 
 ---
 
@@ -542,19 +594,36 @@ Useful for:
 
 ---
 
-# PostgreSQL Helper
+# Insert or Update Helpers
 
-Seeder CI3 includes:
+Models generated with `--r` include:
 
 ```php
-storeOrUpdate()
+insertIfNotExists($param, $conditions = [], &$inserted = null)
+storeOrUpdate($param, $conditions = [])
 ```
 
-for PostgreSQL-friendly UPSERT-like workflows.
+Both return the row as an object.
 
 ---
 
-## Example With Explicit Conditions
+## How the Row Is Found
+
+- With `$conditions`, the row is looked for with those fields
+- Without `$conditions`, every field in `$param` is used, except the ones in `$exceptions`
+- `NULL` is compared with `IS NULL`
+- If several rows match, only the latest one (highest primary key) is used
+- If nothing is left to compare, an `InvalidArgumentException` is thrown
+
+Fields in `$exceptions` are skipped in `$conditions` too. Put datetime, encrypted, hashed and JSON fields there:
+
+```php
+protected $exceptions = ["created_by", "created_at", "updated_by", "updated_at", "password"];
+```
+
+---
+
+## Insert If Not Exists
 
 ```php
 $param = [
@@ -563,12 +632,25 @@ $param = [
     'password' => password_hash('password1', PASSWORD_BCRYPT),
 ];
 
-$conditions = [
+$row = $this->m_users->insertIfNotExists($param, ['username' => 'myusername'], $inserted);
+
+if (!$inserted) {
+    // The row was already there, nothing was changed
+}
+```
+
+---
+
+## Store or Update With Explicit Conditions
+
+```php
+$param = [
     'name' => 'myname',
     'username' => 'myusername',
+    'password' => password_hash('password1', PASSWORD_BCRYPT),
 ];
 
-$res = $this->mymodel->storeOrUpdate($param, $conditions);
+$row = $this->m_users->storeOrUpdate($param, ['username' => 'myusername']);
 ```
 
 This will:
@@ -578,22 +660,63 @@ This will:
 
 ---
 
-## Example Using Automatic Conditions
+## Store or Update Using Automatic Conditions
 
 ```php
-$param = [
-    'name' => 'myname',
-    'username' => 'myusername',
-    'password' => password_hash('password1', PASSWORD_BCRYPT),
-];
-
-$res = $this->mymodel->storeOrUpdate($param);
+$row = $this->m_users->storeOrUpdate($param);
 ```
 
-If no explicit conditions are provided:
+Here the row is found with `name` and `username`. `password` is in `$exceptions`, so it is only written.
 
-- The library automatically derives conditions from `$param`
-- Exception fields are excluded automatically
+---
+
+## Atomic Upsert With a Unique Index
+
+PostgreSQL, MySQL/MariaDB and SQLite only. Set `$uniqueKeys` in the model to the columns of an existing unique index:
+
+```php
+protected $uniqueKeys = ["username"];
+```
+
+`storeOrUpdate()` then ignores `$conditions` and does the upsert on that index. Every unique key must be in `$param`.
+
+Use this when several requests can write the same new row at the same moment. Without it, MySQL and MariaDB can deadlock:
+the request that loses is rolled back. With `db_debug` off it gets `null`, with `db_debug` on CodeIgniter shows the database error.
+
+---
+
+## Supported Drivers
+
+The query depends on the `dbdriver` of the connection the model was generated for.
+Generate the model again if you move it to another database.
+
+| `dbdriver` | `insertIfNotExists()` | `storeOrUpdate()` | `$uniqueKeys` |
+| --- | --- | --- | --- |
+| `postgre` | One query | One query, or `INSERT ... ON CONFLICT DO UPDATE` | Yes |
+| `mysqli` | `INSERT ... WHERE NOT EXISTS` | `INSERT` then `UPDATE` in a transaction, or `INSERT ... ON DUPLICATE KEY UPDATE` | Yes |
+| `sqlite3` | `INSERT ... WHERE NOT EXISTS` | `INSERT` then `UPDATE` in a transaction, or `INSERT ... ON CONFLICT DO UPDATE` (SQLite 3.24+) | Yes |
+| `sqlsrv` | `INSERT ... WHERE NOT EXISTS` | `MERGE` | No |
+| `oci8`, `pdo` | `INSERT ... WHERE NOT EXISTS` | `MERGE` | No |
+| others | Query builder, not atomic | Query builder, not atomic | No |
+
+Notes:
+
+- `pdo` always means Oracle. For MySQL, PostgreSQL or SQLite use `mysqli`, `postgre` or `sqlite3`
+- Oracle stores an empty string as `NULL`, so an empty string is compared with `IS NULL` there
+- On Oracle, `create()` depends on `insert_id()`, which CodeIgniter's `oci8` driver does not support. Use `storeOrUpdate()` or `insertIfNotExists()` to get the row back
+
+---
+
+## With Soft Delete
+
+With `--soft-delete`, set `$softDelete` to `TRUE` in the model to turn it on:
+
+```php
+protected $softDelete = TRUE;
+```
+
+- Soft deleted rows are ignored, so a new row is inserted
+- With `$uniqueKeys`, the soft deleted row that has the same key is restored instead
 
 ---
 

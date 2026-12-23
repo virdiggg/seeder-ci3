@@ -2,6 +2,7 @@
 
 namespace Virdiggg\SeederCi3;
 
+use Virdiggg\SeederCi3\Console\Input;
 use Virdiggg\SeederCi3\Utils\{Env, Str, File};
 use Virdiggg\SeederCi3\Templates\ControllerTemplate as Cont;
 use Virdiggg\SeederCi3\Templates\ModelTemplate as Mod;
@@ -9,7 +10,7 @@ use Virdiggg\SeederCi3\Templates\Deprecated\MigrationOldTemplate as Mig;
 
 defined('APPPATH') or define('APPPATH', '..' . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'application' . DIRECTORY_SEPARATOR);
 defined('SEEDER_ROOT_PATH') or define('SEEDER_ROOT_PATH', dirname(__DIR__) . DIRECTORY_SEPARATOR);
-defined('SEEDER_CONFIG_PATH') or define('SEEDER_CONFIG_PATH', dirname(__FILE__) . DIRECTORY_SEPARATOR . 'Config' . DIRECTORY_SEPARATOR . 'seeder.php');
+defined('SEEDER_CONFIG_PATH') or define('SEEDER_CONFIG_PATH', SEEDER_ROOT_PATH . 'bootstrap' . DIRECTORY_SEPARATOR . 'seeder.php');
 defined('CI3_CONFIG_PATH') or define('CI3_CONFIG_PATH', APPPATH . 'config' . DIRECTORY_SEPARATOR);
 
 class Seeder
@@ -150,7 +151,7 @@ class Seeder
 
     // Parse input as printable string.
     $this->cont = new Cont();
-    $print = $this->cont->template($name, $param, $constructors);
+    $print = $this->cont->template($name, $this->flags($param), $constructors);
 
     $name = $this->str->parseFileName($name);
     // Create controller file.
@@ -199,7 +200,7 @@ class Seeder
 
     // Parse input as printable string.
     $this->mod = new Mod($this->driver);
-    $print = $this->mod->template($name, $param, $constructors);
+    $print = $this->mod->template($name, $this->flags($param) + ['db' => $this->getConn()], $constructors);
 
     $name = $this->str->parseFileName('M_' . $name);
     // Create model file.
@@ -255,7 +256,7 @@ class Seeder
     $print = $this->mig->template($name, $rand, $prefix, $param, $constructors);
 
     // Get the latest migration file order.
-    $count = $this->str->oldLatest($this->migrationType, $this->getPath());
+    $count = $this->str->latest($this->env->getConfig());
 
     $name = $this->str->parseFileName($count . '_' . $prefix . '_' . $name . '_' . $rand);
     // Create migration file.
@@ -268,6 +269,18 @@ class Seeder
 
     print('MIGRATION CREATED: ' . $this->str->greenText($this->getPath() . $name));
     return;
+  }
+
+  /**
+   * Turn ['--r', '--db=pgsql'] into ['r' => true, 'db' => 'pgsql'] for the new templates.
+   *
+   * @param array $args
+   *
+   * @return array
+   */
+  private function flags($args)
+  {
+    return (new Input($args))->options();
   }
 
   /**

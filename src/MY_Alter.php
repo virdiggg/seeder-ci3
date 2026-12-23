@@ -2,10 +2,12 @@
 
 namespace Virdiggg\SeederCi3;
 
-use Virdiggg\SeederCi3\Utils\Str;
+use Virdiggg\SeederCi3\Utils\{Str, UsesConnection};
 
 class MY_Alter extends \CI_Migration
 {
+  use UsesConnection;
+
   /**
    * Array table fields.
    * 

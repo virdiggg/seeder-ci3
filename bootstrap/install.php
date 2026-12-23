@@ -192,6 +192,20 @@ $copyFile(
 );
 
 /**
+ * Migration callback of 2.x, from App::__destruct() to the PostMigration hook
+ */
+require_once dirname($packagePath) . $separator . 'src' . $separator . 'Utils' . $separator . 'LegacyHook.php';
+
+$legacyHook = (new \Virdiggg\SeederCi3\Utils\LegacyHook())->migrate(
+  $APPPATH . 'controllers' . $separator . 'App.php',
+  $postMigrationPath
+);
+
+if ($legacyHook['message'] !== '') {
+  echo ($legacyHook['status'] === 'migrated' ? '' : 'WARNING: ') . $legacyHook['message'] . "\n";
+}
+
+/**
  * CLI executable
  */
 $ci3Path = $FCPATH . 'ci3';

@@ -47,7 +47,7 @@ class MakeModelCommand extends Command
         throw new \Exception('Model already exists');
       }
 
-      file_put_contents($_params['path'], $_params['content']);
+      $this->fl->write($_params['path'], $_params['content']);
 
       echo "Model created: " . $this->str->greenText($_params['path']);
 
@@ -63,6 +63,8 @@ class MakeModelCommand extends Command
     $driver = $databases[$dbConn]['dbdriver'] ?? 'mysqli';
 
     $params = $this->input->options();
+    // Without --db the connection comes from db_conn in seeder.php, the model must use it too.
+    $params['db'] = $dbConn;
 
     $name = trim($name, '/');
 
@@ -74,6 +76,8 @@ class MakeModelCommand extends Command
 
     $className = end($parts);
 
+    // The file must have the same name as the class, or CodeIgniter can not load it.
+    $parts[count($parts) - 1] = 'M_' . $className;
     $relativePath = implode(DIRECTORY_SEPARATOR, $parts);
 
     $constructors = $this->config->constructors['model'] ?? [];
@@ -133,7 +137,10 @@ class MakeModelCommand extends Command
     }
 
     if ($this->input->option('faker')) {
-      $fakerArgs = [$name];
+      $fakerArgs = [$className];
+      if ($this->input->option('db')) {
+        $fakerArgs[] = '--db=' . $this->input->option('db');
+      }
 
       $this->kernel->run('make:faker', $fakerArgs);
     }

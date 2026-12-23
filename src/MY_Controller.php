@@ -6,8 +6,8 @@ use Virdiggg\SeederCi3\Template;
 
 class MY_Controller extends \CI_Controller
 {
-  protected bool $jsonPretty = false;
-  protected array $data = [];
+  protected $jsonPretty = false;
+  protected $data = [];
 
   public function __construct()
   {

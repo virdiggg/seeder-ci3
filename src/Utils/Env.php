@@ -65,14 +65,15 @@ class Env
 
     return (object) [
       'migrationType' => $config['migration_type'] ?? 'timestamp',
-      'migrationPath' => $config['migration_path'] ?? APPPATH . 'migrations/',
+      'migrationPath' => rtrim($config['migration_path'] ?? APPPATH . 'migrations', '\\/') . DIRECTORY_SEPARATOR,
+      'migrationTable' => $config['migration_table'] ?? 'migrations',
       'migrationVersion' => $config['migration_version'] ?? '001',
       'dateTime' => $config['date_time'] ?? [],
       'dbConn' => $config['db_conn'] ?? 'default',
       'constructors' => $config['constructors'] ?? [],
       'limitSeed' => $config['limit_seed'] ?? 10,
       'allowRollback' => $config['allow_rollback'] ?? false,
-      'baseUrl' => $config['base_url'] ? rtrim($config['base_url'], '/') : 'http://localhost',
+      'baseUrl' => !empty($config['base_url']) ? rtrim($config['base_url'], '/') : 'http://localhost',
       'databases' => $db,
     ];
   }
@@ -102,12 +103,17 @@ class Env
   }
 
   /**
-   * Get version from composer.json
+   * Get the installed version from Composer, or from composer.json when it has one.
    * 
    * @return string
    */
   public function getVersion()
   {
+    $package = 'virdiggg/seeder-ci3';
+    if (class_exists('\\Composer\\InstalledVersions') && \Composer\InstalledVersions::isInstalled($package)) {
+      return (string) \Composer\InstalledVersions::getPrettyVersion($package);
+    }
+
     $versionFile = SEEDER_ROOT_PATH . 'composer.json';
     if (!file_exists($versionFile)) {
       return 'unknown';

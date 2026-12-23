@@ -15,19 +15,43 @@ class File
    */
   public $filePointer;
 
+  private $str;
+
+  public function __construct()
+  {
+    $this->str = new Str();
+  }
+
   /**
-   * Move all migration files inside 'migrated' folder.
-   * If the folder does not exists, create a new one.
-   * 
+   * Write a generated file, and fail loudly when it can not be written.
+   *
    * @param string $path
-   * 
+   * @param string $content
+   *
+   * @throws \Exception
+   *
    * @return void
    */
-  public function tidyingFiles($path)
+  public function write($path, $content)
+  {
+    if (@file_put_contents($path, $content) === false) {
+      throw new \Exception('Unable to write ' . $path);
+    }
+  }
+
+  /**
+   * Move executed migration files inside 'migrated' folder.
+   * If the folder does not exists, create a new one.
+   * 
+   * @param string   $path
+   * @param int|null $version Latest executed migration, newer files stay. NULL moves all files.
+   * 
+   * @return array ['moved' => int, 'pending' => int]
+   */
+  public function tidyingFiles($path, $version = null)
   {
     try {
       $migratedDir = $path . 'migrated' . DIRECTORY_SEPARATOR;
-      $this->ensureDirectoryExists($migratedDir, 0755, 'apache');
 
       $files = glob($path . '*.php');
 
@@ -35,7 +59,16 @@ class File
         throw new \Exception('No migration file found.');
       }
 
-      foreach ($files as $file) {
+      $executed = array_filter($files, function ($file) use ($version) {
+        return $version === null
+          || (preg_match('/^(\d+)_/', basename($file), $match) && (int) $match[1] <= (int) $version);
+      });
+
+      if (count($executed) > 0) {
+        $this->ensureDirectoryExists($migratedDir, 0755, 'apache');
+      }
+
+      foreach ($executed as $file) {
         $fileName = basename($file);
         $destination = $migratedDir . $fileName;
 
@@ -45,9 +78,11 @@ class File
           throw new \Exception("Failed to move: $fileName");
         }
       }
+
+      return ['moved' => count($executed), 'pending' => count($files) - count($executed)];
     } catch (\Throwable $th) {
       log_message('error', '[SeederCI3] Error tidying migration files: ' . $th->getMessage());
-      return;
+      throw $th;
     }
   }
 

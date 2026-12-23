@@ -55,7 +55,7 @@ class ControllerTemplate
     $print .= '        $data = [' . PHP_EOL;
     $print .= '            \'title\' => $this->title,' . PHP_EOL;
     $print .= '        ];' . PHP_EOL . PHP_EOL; // end $data
-    $print .= '        return $this->withData($data)->asView(\'layout/wrapper\');' . PHP_EOL;
+    $print .= '        return $this->withData($data)->asTemplate(\'layouts/wrapper\');' . PHP_EOL;
     $print .= '    }' . PHP_EOL . PHP_EOL; // end public function index()
     if ($withResources) {
       $print .= '    /**' . PHP_EOL;
@@ -124,7 +124,10 @@ class ControllerTemplate
     $print .= '        $draw = $this->input->post(\'draw\') ?: 1;' . PHP_EOL;
     $print .= '        $length = $this->input->post(\'length\') ?: 10;' . PHP_EOL;
     $print .= '        $start = $this->input->post(\'start\') ?: 0;' . PHP_EOL;
-    $print .= '        $search = $this->input->post(\'search\') ? strtolower($this->input->post(\'search\')) : null;' . PHP_EOL;
+    $print .= '        $search = $this->input->post(\'search\');' . PHP_EOL;
+    $print .= '        // DataTables sends search[value], a plain string works too.' . PHP_EOL;
+    $print .= '        $search = is_array($search) ? (isset($search[\'value\']) ? $search[\'value\'] : \'\') : $search;' . PHP_EOL;
+    $print .= '        $search = $search ? strtolower($search) : null;' . PHP_EOL;
     $print .= '        // $columnIndex = $this->input->post(\'order\')[0][\'column\']; // Column index' . PHP_EOL;
     $print .= '        // $columnName = $this->input->post(\'columns\')[$columnIndex][\'data\']; // Column name' . PHP_EOL;
     $print .= '        // $columnSortOrder = $this->input->post(\'order\')[0][\'dir\']; // asc or desc' . PHP_EOL . PHP_EOL;

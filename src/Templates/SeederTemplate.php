@@ -231,25 +231,36 @@ class SeederTemplate
   {
     $print = '        $param[] = [' . PHP_EOL;
     foreach ($keys as $k) {
-      // Replace ALL ' (single quote) with " (double quote) from the value.
-      $r = !is_null($res[$k]) ? $this->str->escape($res[$k]) : 'NULL';
-
-      // For DateTime value
-      if (in_array($k, $this->dateTime) && $r !== 'NULL') {
-        $r = 'date("Y-m-d H:i:s.", strtotime(' . $r . ')).gettimeofday()["usec"]';
-      }
-
-      // Trim values
-      $r = trim(strip_tags($r));
-      // Delete whitespace and newline
-      $r = str_replace(["\t", "\r", "\n", "\\"], '', $r);
-      // Replace escape string in query to replace string in PHP
-      $r = str_replace("''", "\\'", $r);
-      $print .= '            "' . $k . '" => ' . $r . ',' . PHP_EOL;
+      $print .= '            ' . var_export((string) $k, true) . ' => ' . $this->value($k, $res[$k]) . ',' . PHP_EOL;
     }
     $print .= '        ];' . PHP_EOL; // end $param[]
 
     return $print;
+  }
+
+  /**
+   * PHP code of a value, exactly as it is in the database.
+   *
+   * @param string $key
+   * @param mixed  $value
+   *
+   * @return string
+   */
+  private function value($key, $value)
+  {
+    if (is_null($value)) {
+      return 'NULL';
+    }
+
+    // For DateTime value, normalise the format but keep the fraction.
+    if (in_array($key, $this->dateTime) && is_string($value) && strtotime($value) !== false) {
+      $fraction = preg_match('/:\d{2}(\.\d{1,6})/', $value, $match) ? $match[1] : '';
+
+      return 'date("Y-m-d H:i:s", strtotime(' . var_export($value, true) . '))'
+        . ($fraction !== '' ? ' . ' . var_export($fraction, true) : '');
+    }
+
+    return var_export($value, true);
   }
 
   /**
@@ -319,7 +330,7 @@ class SeederTemplate
         | Common Limited Constraint Columns
         |--------------------------------------------------------------------------
         */
-    if (strpos($name, 'otp') !== false || strpos($name, 'pin') !== false) {
+    if (preg_match('/(^|_)(otp|pin)(_|$)/', $name)) {
       return true;
     }
 
@@ -328,7 +339,7 @@ class SeederTemplate
         | UUID columns
         |--------------------------------------------------------------------------
         */
-    if (strpos($name, 'uuid') !== false || $field->type == 'uuid') {
+    if (strpos($name, 'uuid') !== false || $this->fieldType($field) === 'unknown') {
       return true;
     }
 
@@ -352,7 +363,43 @@ class SeederTemplate
   }
 
   /**
-   * Generate faker expression based on field name and type.
+   * Group the column types of every driver.
+   *
+   * @param object $field
+   *
+   * @return string bool, tinyint, int, float, date, datetime, time, year, json, text, string or unknown
+   */
+  private function fieldType($field)
+  {
+    // "NUMERIC(10,2)", "timestamp without time zone", "int unsigned"
+    $type = trim(preg_replace('/\(.*?\)/', '', strtolower((string) $field->type)));
+
+    $groups = [
+      'bool' => '/^bool(ean)?$/',
+      'tinyint' => '/^tinyint/',
+      'int' => '/^((small|medium|big)?int(eger)?|int[248])( unsigned)?$/',
+      'float' => '/^(decimal|numeric|number|float|double|double precision|real|money|smallmoney)( unsigned)?$/',
+      'datetime' => '/^(small)?(datetime|timestamp)/',
+      'date' => '/^date$/',
+      'time' => '/^time( |$)/',
+      'year' => '/^year$/',
+      'json' => '/^jsonb?$/',
+      'text' => '/^((tiny|medium|long|n)?text|n?clob)$/',
+      'string' => '/^(n?varchar2?|n?char|character varying|character|bpchar|citext|string)$/',
+    ];
+
+    foreach ($groups as $group => $pattern) {
+      if (preg_match($pattern, $type)) {
+        return $group;
+      }
+    }
+
+    // enum, set, uuid, blob, inet, arrays, ...: a random word would be rejected.
+    return 'unknown';
+  }
+
+  /**
+   * Generate faker expression based on field type and name.
    * 
    * @param object $field
    * 
@@ -360,8 +407,60 @@ class SeederTemplate
    */
   private function fakeExpression($field)
   {
-    $name = strtolower($field->name);
+    $type = $this->fieldType($field);
 
+    switch ($type) {
+      case 'bool':
+        return '$this->faker->boolean';
+
+      case 'tinyint':
+        return 'rand(0, 1)';
+
+      case 'int':
+        return 'rand(1, 9999)';
+
+      case 'float':
+        return 'rand(1, 999) / 100';
+
+      case 'date':
+        return 'date("Y-m-d")';
+
+      case 'datetime':
+        return 'date("Y-m-d H:i:s")';
+
+      case 'time':
+        return 'date("H:i:s")';
+
+      case 'year':
+        return 'date("Y")';
+
+      case 'json':
+        return 'json_encode(["value" => $this->faker->word])';
+    }
+
+    $expression = $this->fakeText(strtolower($field->name), $type);
+
+    // Keep it inside VARCHAR(n).
+    $max = isset($field->max_length) ? (int) $field->max_length : 0;
+    if ($max === 0 && preg_match('/\((\d+)\)/', (string) $field->type, $match)) {
+      $max = (int) $match[1];
+    }
+
+    return $type === 'string' && $max > 0 && $max < 255
+      ? 'substr(' . $expression . ', 0, ' . $max . ')'
+      : $expression;
+  }
+
+  /**
+   * Faker expression of a text column, based on its name.
+   *
+   * @param string $name
+   * @param string $type
+   *
+   * @return string
+   */
+  private function fakeText($name, $type)
+  {
     if (strpos($name, 'email') !== false) {
       return '$this->faker->email';
     }
@@ -378,7 +477,7 @@ class SeederTemplate
       return '$this->faker->address';
     }
 
-    if (strpos($name, 'city') !== false) {
+    if (preg_match('/(^|_)city(_|$)/', $name)) {
       return '$this->faker->city';
     }
 
@@ -386,35 +485,10 @@ class SeederTemplate
       return 'password_hash("password", PASSWORD_BCRYPT)';
     }
 
-    if (strpos($name, 'date') !== false) {
+    if (preg_match('/(^|_)date(_|$)/', $name)) {
       return 'date("Y-m-d")';
     }
 
-    if (strpos($name, 'created_at') !== false) {
-      return 'date("Y-m-d H:i:s")';
-    }
-
-    if (strpos($name, 'updated_at') !== false) {
-      return 'date("Y-m-d H:i:s")';
-    }
-
-    switch ($field->type) {
-      case 'int':
-      case 'bigint':
-        return 'rand(1, 9999)';
-
-      case 'date':
-        return 'date("Y-m-d")';
-
-      case 'datetime':
-      case 'timestamp':
-        return 'date("Y-m-d H:i:s")';
-
-      case 'text':
-        return '$this->faker->paragraph';
-
-      default:
-        return '$this->faker->word';
-    }
+    return $type === 'text' ? '$this->faker->paragraph' : '$this->faker->word';
   }
 }

@@ -56,6 +56,7 @@ class MigrationTemplate
     $print .= '         * @param string $name' . PHP_EOL;
     $print .= '         */' . PHP_EOL;
     $print .= '        $this->name = "' . $tableName . '";' . PHP_EOL . PHP_EOL;
+    $print .= $this->connection($param);
     $print .= '        /**' . PHP_EOL;
     $print .= '         * Primary key.' . PHP_EOL;
     $print .= '         * ' . PHP_EOL;
@@ -136,7 +137,7 @@ class MigrationTemplate
   public function alterTable($name, $tableName, $param, $constructors = [])
   {
     $softDelete = $this->softDelete($param);
-    $print = '<?php' . PHP_EOL . PHP_EOL;
+    $print = "<?php defined('BASEPATH') OR exit('No direct script access allowed');" . PHP_EOL . PHP_EOL;
     $print .= 'use Virdiggg\SeederCi3\MY_Alter;' . PHP_EOL . PHP_EOL;
     $print .= 'Class Migration_' . $name . ' extends MY_Alter {' . PHP_EOL;
     $print .= '    public function __construct() {' . PHP_EOL;
@@ -147,6 +148,7 @@ class MigrationTemplate
     $print .= '         * @param string $name' . PHP_EOL;
     $print .= '         */' . PHP_EOL;
     $print .= '        $this->name = "' . $tableName . '";' . PHP_EOL . PHP_EOL;
+    $print .= $this->connection($param);
     $print .= '        /**' . PHP_EOL;
     $print .= '         * Array table fields.' . PHP_EOL;
     $print .= '         * ' . PHP_EOL;
@@ -214,6 +216,29 @@ class MigrationTemplate
     $print .= '        // $this->dbforge->modify_column($this->name, $this->oldFields);' . PHP_EOL;
     $print .= '    }' . PHP_EOL; // end public function down()
     $print .= '}'; // end class
+
+    return $print;
+  }
+
+  /**
+   * Connection of the migration, only printed when it is not the default one.
+   *
+   * @param array $param
+   *
+   * @return string
+   */
+  private function connection($param)
+  {
+    if (!isset($param['db']) || $param['db'] === 'default') {
+      return '';
+    }
+
+    $print = '        /**' . PHP_EOL;
+    $print .= '         * DB Connection name.' . PHP_EOL;
+    $print .= '         * ' . PHP_EOL;
+    $print .= '         * @param string $conn' . PHP_EOL;
+    $print .= '         */' . PHP_EOL;
+    $print .= '        $this->conn = "' . $param['db'] . '";' . PHP_EOL . PHP_EOL;
 
     return $print;
   }
